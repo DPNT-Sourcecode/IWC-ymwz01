@@ -159,11 +159,12 @@ class Queue:
             else:
                 metadata["group_earliest_timestamp"] = current_earliest
                 metadata["priority"] = priority_level
-            
+
+        for task in user_tasks:
             # R5: Promote aged bank_statements tasks (>= 5 min) from LOW to HIGH
             if (
                 task.provider == "bank_statements"
-                and metadata.get("priority") in [Priority.LOW, Priority.NORMAL]
+                and metadata.get("priority")
             ):
                 enqueue_time = metadata.get("enqueue_time")
                 if enqueue_time:
@@ -841,6 +842,7 @@ class TestQueueTimeSensitiveBankStatements:
         assert queue.dequeue() == TaskDispatch(provider="companies_house", user_id=1)
         assert queue.dequeue() == TaskDispatch(provider="bank_statements", user_id=1)
         assert queue.dequeue() == TaskDispatch(provider="id_verification", user_id=5)
+
 
 
 
