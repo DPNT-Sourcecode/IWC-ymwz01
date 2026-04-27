@@ -277,7 +277,8 @@ class TestQueueRuleOf3:
         assert queue.enqueue(TaskSubmission(provider="id_verification", user_id=1, timestamp='2025-10-20 12:00:00')) == 3
         assert queue.enqueue(TaskSubmission(provider="bank_statements", user_id=1, timestamp='2025-10-20 12:00:00')) == 4
         
-        assert queue.dequeue().provider == "companies_house" and queue.dequeue.__self__.dequeue.__func__.__code__.co_names  # User 1
+        task1 = queue.dequeue()
+        assert task1.user_id == 1 and task1.provider == "companies_house"
         task2 = queue.dequeue()
         assert task2.user_id == 1 and task2.provider == "id_verification"
         task3 = queue.dequeue()
@@ -294,7 +295,7 @@ class TestQueueRuleOf3:
         queue.enqueue(TaskSubmission(provider="bank_statements", user_id=1, timestamp='2025-10-20 12:00:00'))
         queue.enqueue(TaskSubmission(provider="id_verification", user_id=1, timestamp='2025-10-20 12:00:00'))
         
-        # User 2 enqueues 1 task (should be processed after User 1)
+        # User 2 enqueues credit_check, which auto-adds companies_house as a dependency (2 tasks total, no Rule of 3)
         queue.enqueue(TaskSubmission(provider="credit_check", user_id=2, timestamp='2025-10-20 11:00:00'))
         
         # All of User 1's tasks should come out first
@@ -317,7 +318,7 @@ class TestQueueTimestampOrdering:
         task1 = queue.dequeue()
         assert task1.user_id == 2
         task2 = queue.dequeue()
-        assert task1.user_id == 2
+        assert task2.user_id == 1
 
     def test_timestamp_ordering_with_multiple_users(self):
         """Verify tasks are ordered by timestamp across different users."""
@@ -365,19 +366,15 @@ class TestQueueDependencyResolution:
         task2 = queue.dequeue()
         assert task2.provider == "credit_check"
 
-    def test_dependency_resolution_with_transitive_dependencies(self):
-        """Verify transitive dependencies are resolved (credit_check -> companies_house)."""
+    def test_unknown_provider_enqueues_without_dependencies(self):
+        """Verify an unknown provider is still enqueued even though no dependencies can be resolved."""
         queue = Queue()
-        
-        # credit_check depends on companies_house, which has no dependencies
-        size = queue.enqueue(TaskSubmission(provider="credit_check", user_id=1, timestamp='2025-10-20 12:00:00'))
-        
-        assert size == 2
-        
-        task1 = queue.dequeue()
-        assert task1.provider == "companies_house"
-        task2 = queue.dequeue()
-        assert task2.provider == "credit_check"
+
+        size = queue.enqueue(TaskSubmission(provider="unknown_provider", user_id=1, timestamp='2025-10-20 12:00:00'))
+
+        assert size == 1
+        task = queue.dequeue()
+        assert task.provider == "unknown_provider"
 
     def test_dependency_chain_bank_statements_and_id_verification(self):
         """Verify providers without dependencies can be enqueued directly."""
@@ -449,14 +446,60 @@ class TestQueueIntegration:
     def test_datetime_and_string_timestamp_formats(self):
         """Verify queue handles both datetime and string timestamp formats."""
         queue = Queue()
-        
+
         # String timestamp
         queue.enqueue(TaskSubmission(provider="bank_statements", user_id=1, timestamp='2025-10-20 12:05:00'))
-        
+
         # Datetime object
         queue.enqueue(TaskSubmission(provider="bank_statements", user_id=2, timestamp=datetime.fromisoformat('2025-10-20 12:00:00')))
-        
+
         # User 2 (older timestamp) should come out first
         assert queue.dequeue().user_id == 2
         assert queue.dequeue().user_id == 1
+
+    def test_age_returns_zero(self):
+        """Verify age() always returns 0 as documented."""
+        queue = Queue()
+        assert queue.age == 0
+        queue.enqueue(TaskSubmission(provider="bank_statements", user_id=1, timestamp='2025-10-20 12:00:00'))
+        assert queue.age == 0
+
+
+class TestQueueRuleOf3Boundaries:
+    """Boundary tests for the Rule of 3 threshold."""
+
+    def test_rule_of_3_does_not_trigger_with_two_tasks(self):
+        """Verify Rule of 3 does NOT activate when a user has fewer than 3 tasks."""
+        queue = Queue()
+
+        # User 2 has older timestamp — should come out first under normal ordering
+        queue.enqueue(TaskSubmission(provider="bank_statements", user_id=2, timestamp='2025-10-20 11:00:00'))
+
+        # User 1 has 2 tasks (below the threshold) with a newer timestamp
+        queue.enqueue(TaskSubmission(provider="bank_statements", user_id=1, timestamp='2025-10-20 12:00:00'))
+        queue.enqueue(TaskSubmission(provider="id_verification", user_id=1, timestamp='2025-10-20 12:00:00'))
+
+        # User 2's older timestamp should win; Rule of 3 must not fire for user 1
+        assert queue.dequeue().user_id == 2
+
+    def test_rule_of_3_tie_broken_by_group_earliest_timestamp(self):
+        """Verify two users both with 3+ tasks are ordered by their group's earliest timestamp."""
+        queue = Queue()
+
+        # User 2 submits 3 tasks with an earlier timestamp
+        queue.enqueue(TaskSubmission(provider="bank_statements", user_id=2, timestamp='2025-10-20 11:00:00'))
+        queue.enqueue(TaskSubmission(provider="id_verification", user_id=2, timestamp='2025-10-20 11:00:00'))
+        queue.enqueue(TaskSubmission(provider="companies_house", user_id=2, timestamp='2025-10-20 11:00:00'))
+
+        # User 1 submits 3 tasks with a later timestamp
+        queue.enqueue(TaskSubmission(provider="bank_statements", user_id=1, timestamp='2025-10-20 12:00:00'))
+        queue.enqueue(TaskSubmission(provider="id_verification", user_id=1, timestamp='2025-10-20 12:00:00'))
+        queue.enqueue(TaskSubmission(provider="companies_house", user_id=1, timestamp='2025-10-20 12:00:00'))
+
+        # Both trigger Rule of 3; user 2's earlier group timestamp should take priority
+        for _ in range(3):
+            assert queue.dequeue().user_id == 2
+        for _ in range(3):
+            assert queue.dequeue().user_id == 1
+
 
