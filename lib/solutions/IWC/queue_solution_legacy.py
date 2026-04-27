@@ -161,7 +161,7 @@ class Queue:
                 metadata["priority"] = priority_level
 
         for task in user_tasks:
-            # R5: Promote aged bank_statements tasks (>= 5 min) from LOW to HIGH
+            # R5: Promote aged bank_statements tasks (>= 5 min) for a specific user.
             if (
                 task.provider == "bank_statements"
                 and metadata.get("priority")
@@ -842,6 +842,7 @@ class TestQueueTimeSensitiveBankStatements:
         assert queue.dequeue() == TaskDispatch(provider="companies_house", user_id=1)
         assert queue.dequeue() == TaskDispatch(provider="bank_statements", user_id=1)
         assert queue.dequeue() == TaskDispatch(provider="id_verification", user_id=5)
+
 
 
 
