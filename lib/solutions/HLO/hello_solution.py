@@ -5,6 +5,3 @@ class HelloSolution:
     def hello(self, friend: str) -> str:
         """Return a greeting message for the given friend name."""
         return f"Hello, {friend}!"
-
-
-
