@@ -134,7 +134,7 @@ class Queue:
         priority_timestamps = {}
         for user_id in user_ids:
             user_tasks = [t for t in self._queue if t.user_id == user_id]
-            earliest_timestamp = sorted(user_tasks, key=lambda t: t.timestamp)[0].timestamp
+            earliest_timestamp = self._timestamp_for_task(sorted(user_tasks, key=lambda t: self._timestamp_for_task(t))[0])
             priority_timestamps[user_id] = earliest_timestamp
             task_count[user_id] = len(user_tasks)
 
@@ -160,7 +160,7 @@ class Queue:
                 metadata["group_earliest_timestamp"] = current_earliest
                 metadata["priority"] = priority_level
             
-            # R5: Promote aged bank_statements tasks (>= 5 min) from LOW to NORMAL
+            # R5: Promote aged bank_statements tasks (>= 5 min) from LOW to HIGH
             if (
                 task.provider == "bank_statements"
                 and metadata.get("priority") == Priority.LOW
@@ -169,16 +169,14 @@ class Queue:
                 if enqueue_time:
                     age_seconds = (datetime.now() - enqueue_time).total_seconds()
                     if age_seconds >= 300:  # 5 minutes = 300 seconds
-                        metadata["priority"] = Priority.NORMAL
+                        metadata["priority"] = Priority.HIGH
 
         self._queue.sort(
             key=lambda i: (
-                # R5: Promoted bank_statements tasks sort by timestamp without being bound to Rule of 3 groups
-                not (i.provider == "bank_statements" and self._priority_for_task(i) != Priority.LOW),
                 self._priority_for_task(i),
                 self._earliest_group_timestamp_for_task(i),
-                # R3: bank_statements at LOW priority are deprioritized;
-                # promoted bank_statements (at NORMAL/HIGH) are not deprioritized by this factor
+                # R3/R5: bank_statements at LOW priority are deprioritized;
+                # but promoted bank_statements (at NORMAL/HIGH) are not deprioritized
                 i.provider == "bank_statements" and self._priority_for_task(i) == Priority.LOW,
                 self._timestamp_for_task(i),
             )
@@ -845,5 +843,6 @@ class TestQueueTimeSensitiveBankStatements:
         assert queue.dequeue() == TaskDispatch(provider="companies_house", user_id=1)
         assert queue.dequeue() == TaskDispatch(provider="bank_statements", user_id=1)
         assert queue.dequeue() == TaskDispatch(provider="id_verification", user_id=5)
+
 
 
