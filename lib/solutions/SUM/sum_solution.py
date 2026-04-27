@@ -2,8 +2,9 @@ import pytest
 
 
 class SumSolution:
+    """Class to handle computation fo the sum of two numbers."""
     
-    def compute(self, x, y):
+    def compute(self, x: int, y: int) -> int:
         """Returns the sum of x and y."""
         return x + y
 
@@ -18,4 +19,5 @@ def test_sum_solution(x, y, expected):
     """Test cases for the SumSolution."""
     solution = SumSolution()
     assert solution.compute(x, y) == expected
+
 
