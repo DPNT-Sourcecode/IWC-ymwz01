@@ -169,7 +169,7 @@ class Queue:
                 if enqueue_time:
                     age_seconds = (datetime.now() - enqueue_time).total_seconds()
                     if age_seconds >= 300:  # 5 minutes = 300 seconds
-                        metadata["priority"] = Priority.NORMAL
+                        metadata["priority"] = Priority.HIGH
 
         self._queue.sort(
             key=lambda i: (
@@ -841,6 +841,7 @@ class TestQueueTimeSensitiveBankStatements:
         assert queue.dequeue() == TaskDispatch(provider="companies_house", user_id=1)
         assert queue.dequeue() == TaskDispatch(provider="bank_statements", user_id=1)
         assert queue.dequeue() == TaskDispatch(provider="id_verification", user_id=5)
+
 
 
 
