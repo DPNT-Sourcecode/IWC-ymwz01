@@ -151,7 +151,10 @@ class Queue:
                 if task_count[task.user_id] >= 3:
                     metadata["group_earliest_timestamp"] = priority_timestamps[task.user_id]
                     metadata["priority"] = Priority.HIGH
-                elif task.provider == "bank_statements" and self._timestamp_for_task(task) <= MAX_TIMESTAMP - timedelta(minutes=5):
+                elif (
+                    task.provider == "bank_statements"
+                    and self._timestamp_for_task(task) <= MAX_TIMESTAMP - timedelta(minutes=5)
+                ):
                     metadata["priority"] = Priority.LOW
                 else:
                     metadata["priority"] = Priority.NORMAL
@@ -829,6 +832,3 @@ class TestQueueTimeSensitiveBankStatements:
         assert queue.dequeue() == TaskDispatch(provider="companies_house", user_id=1)
         assert queue.dequeue() == TaskDispatch(provider="bank_statements", user_id=1)
         assert queue.dequeue() == TaskDispatch(provider="id_verification", user_id=5)
-
-
-
