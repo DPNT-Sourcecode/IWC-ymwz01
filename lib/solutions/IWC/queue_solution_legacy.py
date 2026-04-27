@@ -727,3 +727,107 @@ class TestQueueBankStatementsDeprioritization:
         results = [queue.dequeue().user_id for _ in range(4)]
         assert results == [1, 1, 1, 2]
 
+
+class TestQueueTimeSensitiveBankStatements:
+    """Tests for R5: bank_statements tasks aged >= 5 min are promoted out of LOW priority."""
+
+    def test_bank_statements_promoted_example_1_from_requirements(self):
+        """Test exact Example #1 from IWC_R5.txt.
+
+        bank_statements (12:01) is 6 minutes older than companies_house (12:07), so it is
+        promoted past companies_house.  It cannot skip id_verification (12:00) because that
+        task has an older timestamp.
+        """
+        queue = Queue()
+        queue.enqueue(TaskSubmission(provider="id_verification", user_id=1, timestamp='2025-10-20 12:00:00'))
+        queue.enqueue(TaskSubmission(provider="bank_statements", user_id=2, timestamp='2025-10-20 12:01:00'))
+        queue.enqueue(TaskSubmission(provider="companies_house", user_id=3, timestamp='2025-10-20 12:07:00'))
+
+        assert queue.dequeue() == TaskDispatch(provider="id_verification", user_id=1)
+        assert queue.dequeue() == TaskDispatch(provider="bank_statements", user_id=2)
+        assert queue.dequeue() == TaskDispatch(provider="companies_house", user_id=3)
+
+    def test_bank_statements_promoted_example_2_fifo_tiebreaker(self):
+        """Test exact Example #2 from IWC_R5.txt.
+
+        Two promoted bank_statements tasks share the same timestamp (12:02); FIFO (insertion
+        order) decides — user 2 was enqueued before user 1, so user 2 goes first even though
+        user 1 is in a Rule of 3 group.
+        """
+        queue = Queue()
+        queue.enqueue(TaskSubmission(provider="id_verification", user_id=1, timestamp='2025-10-20 12:00:00'))
+        queue.enqueue(TaskSubmission(provider="bank_statements", user_id=2, timestamp='2025-10-20 12:02:00'))
+        queue.enqueue(TaskSubmission(provider="bank_statements", user_id=1, timestamp='2025-10-20 12:02:00'))
+        queue.enqueue(TaskSubmission(provider="companies_house", user_id=1, timestamp='2025-10-20 12:03:00'))
+        queue.enqueue(TaskSubmission(provider="companies_house", user_id=3, timestamp='2025-10-20 12:10:00'))
+
+        assert queue.dequeue() == TaskDispatch(provider="id_verification", user_id=1)
+        assert queue.dequeue() == TaskDispatch(provider="bank_statements", user_id=2)
+        assert queue.dequeue() == TaskDispatch(provider="bank_statements", user_id=1)
+        assert queue.dequeue() == TaskDispatch(provider="companies_house", user_id=1)
+        assert queue.dequeue() == TaskDispatch(provider="companies_house", user_id=3)
+
+    def test_bank_statements_not_promoted_below_threshold(self):
+        """Verify bank_statements with age < 5 minutes stays LOW priority (R3 behaviour unchanged)."""
+        queue = Queue()
+        queue.enqueue(TaskSubmission(provider="bank_statements", user_id=1, timestamp='2025-10-20 12:00:00'))
+        queue.enqueue(TaskSubmission(provider="id_verification", user_id=2, timestamp='2025-10-20 12:02:00'))
+        queue.enqueue(TaskSubmission(provider="companies_house", user_id=3, timestamp='2025-10-20 12:04:00'))
+
+        # bank_statements age = 4 min < 5 min → stays LOW; NORMAL tasks come first
+        assert queue.dequeue() == TaskDispatch(provider="id_verification", user_id=2)
+        assert queue.dequeue() == TaskDispatch(provider="companies_house", user_id=3)
+        assert queue.dequeue() == TaskDispatch(provider="bank_statements", user_id=1)
+
+    def test_bank_statements_promoted_at_exactly_5_minute_boundary(self):
+        """Verify bank_statements is promoted at exactly 300 seconds (the boundary is inclusive)."""
+        queue = Queue()
+        queue.enqueue(TaskSubmission(provider="bank_statements", user_id=1, timestamp='2025-10-20 12:00:00'))
+        queue.enqueue(TaskSubmission(provider="id_verification", user_id=2, timestamp='2025-10-20 12:02:00'))
+        queue.enqueue(TaskSubmission(provider="companies_house", user_id=3, timestamp='2025-10-20 12:05:00'))
+
+        # bank_statements age = exactly 300 s → promoted
+        # bank_statements (12:00) < id_verification (12:02) < companies_house (12:05)
+        # promoted bank_statements sorts by its own timestamp, so it comes first
+        assert queue.dequeue() == TaskDispatch(provider="bank_statements", user_id=1)
+        assert queue.dequeue() == TaskDispatch(provider="id_verification", user_id=2)
+        assert queue.dequeue() == TaskDispatch(provider="companies_house", user_id=3)
+
+    def test_promoted_bank_statements_cannot_skip_tasks_with_older_timestamps(self):
+        """Verify a promoted bank_statements task slots in by timestamp, not at the very front."""
+        queue = Queue()
+        queue.enqueue(TaskSubmission(provider="id_verification", user_id=1, timestamp='2025-10-20 12:00:00'))
+        queue.enqueue(TaskSubmission(provider="companies_house", user_id=2, timestamp='2025-10-20 12:01:00'))
+        queue.enqueue(TaskSubmission(provider="bank_statements", user_id=3, timestamp='2025-10-20 12:03:00'))
+        queue.enqueue(TaskSubmission(provider="id_verification", user_id=4, timestamp='2025-10-20 12:10:00'))
+
+        # bank_statements age = 7 min → promoted
+        # Tasks at 12:00 and 12:01 are older → bank_statements cannot skip them
+        # Task at 12:10 is newer → bank_statements skips it
+        assert queue.dequeue() == TaskDispatch(provider="id_verification", user_id=1)
+        assert queue.dequeue() == TaskDispatch(provider="companies_house", user_id=2)
+        assert queue.dequeue() == TaskDispatch(provider="bank_statements", user_id=3)
+        assert queue.dequeue() == TaskDispatch(provider="id_verification", user_id=4)
+
+    def test_promoted_bank_statements_beats_rule_of_3_group_with_newer_timestamps(self):
+        """Verify promotion overrides Rule of 3 priority when bank_statements timestamp is older than the group."""
+        queue = Queue()
+        # bank_statements with a much older timestamp
+        queue.enqueue(TaskSubmission(provider="bank_statements", user_id=4, timestamp='2025-10-20 12:00:00'))
+        # User 1 triggers Rule of 3 with newer timestamps — without R5, HIGH group comes first
+        queue.enqueue(TaskSubmission(provider="id_verification", user_id=1, timestamp='2025-10-20 12:06:00'))
+        queue.enqueue(TaskSubmission(provider="companies_house", user_id=1, timestamp='2025-10-20 12:07:00'))
+        queue.enqueue(TaskSubmission(provider="bank_statements", user_id=1, timestamp='2025-10-20 12:08:00'))
+        # Newest task makes bank_statements (user_4) age = 10 min; user_1's bank_statements age = 2 min (not promoted)
+        queue.enqueue(TaskSubmission(provider="id_verification", user_id=5, timestamp='2025-10-20 12:10:00'))
+
+        # bank_statements (user_4, 12:00): age = 10 min → promoted; oldest in queue → comes first
+        # User 1 Rule of 3 (HIGH, group_ts=12:06): id_verification, companies_house, bank_statements (last in group)
+        # id_verification (user_5, 12:10): NORMAL → last
+        assert queue.dequeue() == TaskDispatch(provider="bank_statements", user_id=4)
+        assert queue.dequeue() == TaskDispatch(provider="id_verification", user_id=1)
+        assert queue.dequeue() == TaskDispatch(provider="companies_house", user_id=1)
+        assert queue.dequeue() == TaskDispatch(provider="bank_statements", user_id=1)
+        assert queue.dequeue() == TaskDispatch(provider="id_verification", user_id=5)
+
+
