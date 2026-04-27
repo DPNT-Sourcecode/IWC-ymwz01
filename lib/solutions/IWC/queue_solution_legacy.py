@@ -10,6 +10,7 @@ class Priority(IntEnum):
     """Represents the queue ordering tiers observed in the legacy system."""
     HIGH = 1
     NORMAL = 2
+    LOW = 3
 
 @dataclass
 class Provider:
@@ -132,11 +133,13 @@ class Queue:
             except (TypeError, ValueError):
                 priority_level = None
 
-            if priority_level is None or priority_level == Priority.NORMAL:
+            if priority_level is None or priority_level in (Priority.NORMAL, Priority.LOW):
                 metadata["group_earliest_timestamp"] = MAX_TIMESTAMP
                 if task_count[task.user_id] >= 3:
                     metadata["group_earliest_timestamp"] = priority_timestamps[task.user_id]
                     metadata["priority"] = Priority.HIGH
+                elif task.provider == "bank_statements":
+                    metadata["priority"] = Priority.LOW
                 else:
                     metadata["priority"] = Priority.NORMAL
             else:
@@ -147,6 +150,7 @@ class Queue:
             key=lambda i: (
                 self._priority_for_task(i),
                 self._earliest_group_timestamp_for_task(i),
+                i.provider == "bank_statements",
                 self._timestamp_for_task(i),
             )
         )
@@ -344,17 +348,21 @@ class TestQueueTimestampOrdering:
         assert queue.dequeue().user_id == 1
 
     def test_timestamp_ordering_within_same_user(self):
-        """Verify timestamp ordering works when same user has multiple tasks."""
+        """Verify timestamp ordering works when same user has multiple tasks.
+
+        With 3 tasks the Rule of 3 fires (all HIGH). Under R3, bank_statements sorts
+        last within the HIGH group regardless of its individual timestamp.
+        """
         queue = Queue()
-        
+
         queue.enqueue(TaskSubmission(provider="companies_house", user_id=1, timestamp='2025-10-20 12:10:00'))
         queue.enqueue(TaskSubmission(provider="bank_statements", user_id=1, timestamp='2025-10-20 12:05:00'))
         queue.enqueue(TaskSubmission(provider="id_verification", user_id=1, timestamp='2025-10-20 12:08:00'))
-        
-        # Should be processed in timestamp order
-        assert queue.dequeue().provider == "bank_statements"
+
+        # Non-bank tasks come first in timestamp order; bank_statements is last within the HIGH group
         assert queue.dequeue().provider == "id_verification"
         assert queue.dequeue().provider == "companies_house"
+        assert queue.dequeue().provider == "bank_statements"
 
 
 class TestQueueDependencyResolution:
@@ -609,3 +617,79 @@ class TestQueueDeduplication:
         for _ in range(3):
             assert queue.dequeue().user_id == 1
         assert queue.dequeue().user_id == 2
+
+
+class TestQueueBankStatementsDeprioritization:
+    """Tests for R3: bank_statements is deprioritized relative to other providers."""
+
+    def test_bank_statements_example_from_requirements(self):
+        """Test the exact example from IWC_R3.txt."""
+        queue = Queue()
+
+        queue.enqueue(TaskSubmission(provider="bank_statements", user_id=1, timestamp='2025-10-20 12:00:00'))
+        queue.enqueue(TaskSubmission(provider="id_verification", user_id=1, timestamp='2025-10-20 12:01:00'))
+        queue.enqueue(TaskSubmission(provider="companies_house", user_id=2, timestamp='2025-10-20 12:02:00'))
+
+        assert queue.dequeue() == TaskDispatch(provider="id_verification", user_id=1)
+        assert queue.dequeue() == TaskDispatch(provider="companies_house", user_id=2)
+        assert queue.dequeue() == TaskDispatch(provider="bank_statements", user_id=1)
+
+    def test_bank_statements_goes_to_global_end_below_rule_of_3(self):
+        """Verify bank_statements is pushed behind all NORMAL tasks when user has fewer than 3 tasks."""
+        queue = Queue()
+
+        queue.enqueue(TaskSubmission(provider="bank_statements", user_id=1, timestamp='2025-10-20 11:00:00'))
+        queue.enqueue(TaskSubmission(provider="id_verification", user_id=2, timestamp='2025-10-20 12:00:00'))
+
+        # bank_statements has an older timestamp but must still yield to id_verification
+        assert queue.dequeue().provider == "id_verification"
+        assert queue.dequeue().provider == "bank_statements"
+
+    def test_bank_statements_ordered_after_users_other_tasks_under_rule_of_3(self):
+        """Verify bank_statements is last among a Rule of 3 user's tasks, but still before lower-priority users."""
+        queue = Queue()
+
+        # User 2 with a single task — no Rule of 3
+        queue.enqueue(TaskSubmission(provider="id_verification", user_id=2, timestamp='2025-10-20 11:00:00'))
+
+        # User 1 triggers Rule of 3; bank_statements must come after their other two tasks
+        queue.enqueue(TaskSubmission(provider="bank_statements", user_id=1, timestamp='2025-10-20 12:00:00'))
+        queue.enqueue(TaskSubmission(provider="id_verification", user_id=1, timestamp='2025-10-20 12:01:00'))
+        queue.enqueue(TaskSubmission(provider="companies_house", user_id=1, timestamp='2025-10-20 12:02:00'))
+
+        task1 = queue.dequeue()
+        assert task1.user_id == 1 and task1.provider == "id_verification"
+        task2 = queue.dequeue()
+        assert task2.user_id == 1 and task2.provider == "companies_house"
+        task3 = queue.dequeue()
+        assert task3.user_id == 1 and task3.provider == "bank_statements"
+        task4 = queue.dequeue()
+        assert task4.user_id == 2 and task4.provider == "id_verification"
+
+    def test_bank_statements_low_priority_between_two_users(self):
+        """Verify bank_statements from two users without Rule of 3 are ordered by timestamp."""
+        queue = Queue()
+
+        queue.enqueue(TaskSubmission(provider="bank_statements", user_id=1, timestamp='2025-10-20 12:05:00'))
+        queue.enqueue(TaskSubmission(provider="bank_statements", user_id=2, timestamp='2025-10-20 12:00:00'))
+
+        # Both are LOW priority; older timestamp wins
+        assert queue.dequeue().user_id == 2
+        assert queue.dequeue().user_id == 1
+
+    def test_bank_statements_promoted_to_high_under_rule_of_3(self):
+        """Verify bank_statements is not stuck at LOW after a user reaches 3 tasks."""
+        queue = Queue()
+
+        # User 2 — normal task, older timestamp, would win without Rule of 3
+        queue.enqueue(TaskSubmission(provider="id_verification", user_id=2, timestamp='2025-10-20 11:00:00'))
+
+        # User 1 — bank_statements enqueued first (gets LOW), then reaches Rule of 3
+        queue.enqueue(TaskSubmission(provider="bank_statements", user_id=1, timestamp='2025-10-20 12:00:00'))
+        queue.enqueue(TaskSubmission(provider="id_verification", user_id=1, timestamp='2025-10-20 12:01:00'))
+        queue.enqueue(TaskSubmission(provider="companies_house", user_id=1, timestamp='2025-10-20 12:02:00'))
+
+        # All 3 user 1 tasks (including bank_statements) must come before user 2
+        results = [queue.dequeue().user_id for _ in range(4)]
+        assert results == [1, 1, 1, 2]
+
