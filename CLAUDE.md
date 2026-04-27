@@ -10,4 +10,3 @@
 # Quality Gates (quality checks)
 1. Always typehint all methods/ functions
 2. Ensure docstrings are present for all functions, methods and classes
-

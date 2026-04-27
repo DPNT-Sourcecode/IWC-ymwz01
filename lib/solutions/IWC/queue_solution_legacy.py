@@ -277,6 +277,8 @@ async def queue_worker():
 """
 
 ### Test code for current behaviours using pytest
+import pytest
+
 
 class TestQueueRuleOf3:
     """Tests for the Rule of 3: When a customer has 3+ tasks, all their tasks move to front."""
@@ -335,6 +337,44 @@ class TestQueueRuleOf3:
         for _ in range(3):
             assert queue.dequeue().user_id == 1
         assert queue.dequeue().user_id == 2
+
+
+class TestQueueRuleOf3Boundaries:
+    """Boundary tests for the Rule of 3 threshold."""
+
+    def test_rule_of_3_does_not_trigger_with_two_tasks(self):
+        """Verify Rule of 3 does NOT activate when a user has fewer than 3 tasks."""
+        queue = Queue()
+
+        # User 2 has a non-bank task with an older timestamp — NORMAL priority
+        queue.enqueue(TaskSubmission(provider="id_verification", user_id=2, timestamp='2025-10-20 11:00:00'))
+
+        # User 1 has 2 tasks (below the threshold) with a newer timestamp
+        queue.enqueue(TaskSubmission(provider="companies_house", user_id=1, timestamp='2025-10-20 12:00:00'))
+        queue.enqueue(TaskSubmission(provider="id_verification", user_id=1, timestamp='2025-10-20 12:00:00'))
+
+        # User 2's older NORMAL timestamp wins; Rule of 3 must not fire for user 1
+        assert queue.dequeue().user_id == 2
+
+    def test_rule_of_3_tie_broken_by_group_earliest_timestamp(self):
+        """Verify two users both with 3+ tasks are ordered by their group's earliest timestamp."""
+        queue = Queue()
+
+        # User 2 submits 3 tasks with an earlier timestamp
+        queue.enqueue(TaskSubmission(provider="bank_statements", user_id=2, timestamp='2025-10-20 11:00:00'))
+        queue.enqueue(TaskSubmission(provider="id_verification", user_id=2, timestamp='2025-10-20 11:00:00'))
+        queue.enqueue(TaskSubmission(provider="companies_house", user_id=2, timestamp='2025-10-20 11:00:00'))
+
+        # User 1 submits 3 tasks with a later timestamp
+        queue.enqueue(TaskSubmission(provider="bank_statements", user_id=1, timestamp='2025-10-20 12:00:00'))
+        queue.enqueue(TaskSubmission(provider="id_verification", user_id=1, timestamp='2025-10-20 12:00:00'))
+        queue.enqueue(TaskSubmission(provider="companies_house", user_id=1, timestamp='2025-10-20 12:00:00'))
+
+        # Both trigger Rule of 3; user 2's earlier group timestamp should take priority
+        for _ in range(3):
+            assert queue.dequeue().user_id == 2
+        for _ in range(3):
+            assert queue.dequeue().user_id == 1
 
 
 class TestQueueTimestampOrdering:
@@ -501,51 +541,17 @@ class TestQueueIntegration:
         queue.enqueue(TaskSubmission(provider="bank_statements", user_id=1, timestamp='2025-10-20 12:00:00'))
         assert queue.age == 0
 
-    def test_age_returns_difference_between_oldest_and_newest_timestamps(self):
-        """Verify age() returns the difference between the oldest and newest timestamps."""
+    @pytest.mark.parametrize("timestamps, expected_age", [
+        (['2025-10-20 12:00:00', '2025-10-20 12:05:00'], 300),
+        (['2025-10-20 12:00:00', '2025-10-20 12:10:00'], 600),
+        (['2025-10-20 12:00:00', '2025-10-20 12:00:00'], 0),
+    ])
+    def test_age_returns_difference_between_oldest_and_newest_timestamps(self, timestamps, expected_age):
+        """Verify age() returns the difference between the oldest and newest task timestamps."""
         queue = Queue()
-        queue.enqueue(TaskSubmission(provider="bank_statements", user_id=1, timestamp='2025-10-20 12:00:00'))
-        queue.enqueue(TaskSubmission(provider="id_verification", user_id=2, timestamp='2025-10-20 12:05:00'))
-        # Age should be 5 minutes (300 seconds)
-        assert queue.age == 300
-
-
-class TestQueueRuleOf3Boundaries:
-    """Boundary tests for the Rule of 3 threshold."""
-
-    def test_rule_of_3_does_not_trigger_with_two_tasks(self):
-        """Verify Rule of 3 does NOT activate when a user has fewer than 3 tasks."""
-        queue = Queue()
-
-        # User 2 has a non-bank task with an older timestamp — NORMAL priority
-        queue.enqueue(TaskSubmission(provider="id_verification", user_id=2, timestamp='2025-10-20 11:00:00'))
-
-        # User 1 has 2 tasks (below the threshold) with a newer timestamp
-        queue.enqueue(TaskSubmission(provider="companies_house", user_id=1, timestamp='2025-10-20 12:00:00'))
-        queue.enqueue(TaskSubmission(provider="id_verification", user_id=1, timestamp='2025-10-20 12:00:00'))
-
-        # User 2's older NORMAL timestamp wins; Rule of 3 must not fire for user 1
-        assert queue.dequeue().user_id == 2
-
-    def test_rule_of_3_tie_broken_by_group_earliest_timestamp(self):
-        """Verify two users both with 3+ tasks are ordered by their group's earliest timestamp."""
-        queue = Queue()
-
-        # User 2 submits 3 tasks with an earlier timestamp
-        queue.enqueue(TaskSubmission(provider="bank_statements", user_id=2, timestamp='2025-10-20 11:00:00'))
-        queue.enqueue(TaskSubmission(provider="id_verification", user_id=2, timestamp='2025-10-20 11:00:00'))
-        queue.enqueue(TaskSubmission(provider="companies_house", user_id=2, timestamp='2025-10-20 11:00:00'))
-
-        # User 1 submits 3 tasks with a later timestamp
-        queue.enqueue(TaskSubmission(provider="bank_statements", user_id=1, timestamp='2025-10-20 12:00:00'))
-        queue.enqueue(TaskSubmission(provider="id_verification", user_id=1, timestamp='2025-10-20 12:00:00'))
-        queue.enqueue(TaskSubmission(provider="companies_house", user_id=1, timestamp='2025-10-20 12:00:00'))
-
-        # Both trigger Rule of 3; user 2's earlier group timestamp should take priority
-        for _ in range(3):
-            assert queue.dequeue().user_id == 2
-        for _ in range(3):
-            assert queue.dequeue().user_id == 1
+        for i, ts in enumerate(timestamps):
+            queue.enqueue(TaskSubmission(provider="bank_statements", user_id=i+1, timestamp=ts))
+        assert queue.age == expected_age
 
 
 class TestQueueDeduplication:
@@ -720,8 +726,3 @@ class TestQueueBankStatementsDeprioritization:
         # All 3 user 1 tasks (including bank_statements) must come before user 2
         results = [queue.dequeue().user_id for _ in range(4)]
         assert results == [1, 1, 1, 2]
-
-
-
-
-
