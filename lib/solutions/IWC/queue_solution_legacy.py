@@ -123,7 +123,7 @@ class Queue:
 
         return self.size
 
-    def dequeue(self) -> TaskDispatch :
+    def dequeue(self) -> TaskDispatch | None:
         """Dequeue the next task based on the specified ordering rules."""
         if self.size == 0:
             return None
@@ -709,6 +709,7 @@ class TestQueueBankStatementsDeprioritization:
         # All 3 user 1 tasks (including bank_statements) must come before user 2
         results = [queue.dequeue().user_id for _ in range(4)]
         assert results == [1, 1, 1, 2]
+
 
 
 
