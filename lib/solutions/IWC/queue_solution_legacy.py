@@ -164,7 +164,8 @@ class Queue:
             key=lambda i: (
                 self._priority_for_task(i),
                 self._earliest_group_timestamp_for_task(i),
-                (i.provider == "bank_statements" and ,
+                # if ist a bank statement with a timestamp thats older than 5 minutes, raise priority
+                (i.provider == "bank_statements" and (i._timestamp_for_task - datetime.now()).total_seconds() > 300),
                 self._timestamp_for_task(i),
             )
         )
@@ -830,6 +831,7 @@ class TestQueueTimeSensitiveBankStatements:
         assert queue.dequeue() == TaskDispatch(provider="companies_house", user_id=1)
         assert queue.dequeue() == TaskDispatch(provider="bank_statements", user_id=1)
         assert queue.dequeue() == TaskDispatch(provider="id_verification", user_id=5)
+
 
 
 
