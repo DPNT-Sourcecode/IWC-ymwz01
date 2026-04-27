@@ -97,7 +97,17 @@ class Queue:
             metadata = task.metadata
             metadata.setdefault("priority", Priority.NORMAL)
             metadata.setdefault("group_earliest_timestamp", MAX_TIMESTAMP)
-            self._queue.append(task)
+
+            existing = next(
+                (t for t in self._queue if t.user_id == task.user_id and t.provider == task.provider),
+                None,
+            )
+            if existing is not None:
+                if self._timestamp_for_task(task) < self._timestamp_for_task(existing):
+                    existing.timestamp = task.timestamp
+            else:
+                self._queue.append(task)
+
         return self.size
 
     def dequeue(self):
@@ -501,5 +511,104 @@ class TestQueueRuleOf3Boundaries:
             assert queue.dequeue().user_id == 2
         for _ in range(3):
             assert queue.dequeue().user_id == 1
+
+
+class TestQueueDeduplication:
+    """Tests for R2 deduplication: each (user_id, provider) pair may appear at most once."""
+
+    def test_dedup_example_from_requirements(self):
+        """Test the exact example from IWC_R2.txt."""
+        queue = Queue()
+
+        assert queue.enqueue(TaskSubmission(provider="bank_statements", user_id=1, timestamp='2025-10-20 12:00:00')) == 1
+        assert queue.enqueue(TaskSubmission(provider="bank_statements", user_id=1, timestamp='2025-10-20 12:05:00')) == 1
+        assert queue.enqueue(TaskSubmission(provider="id_verification", user_id=1, timestamp='2025-10-20 12:05:00')) == 2
+
+        task1 = queue.dequeue()
+        assert task1.user_id == 1 and task1.provider == "bank_statements"
+        task2 = queue.dequeue()
+        assert task2.user_id == 1 and task2.provider == "id_verification"
+
+    def test_dedup_drops_later_timestamp(self):
+        """Verify a duplicate with a later timestamp is silently dropped."""
+        queue = Queue()
+
+        assert queue.enqueue(TaskSubmission(provider="bank_statements", user_id=1, timestamp='2025-10-20 12:00:00')) == 1
+        assert queue.enqueue(TaskSubmission(provider="bank_statements", user_id=1, timestamp='2025-10-20 12:05:00')) == 1
+
+    def test_dedup_earlier_timestamp_replaces_existing(self):
+        """Verify a duplicate with an earlier timestamp updates the queued task and affects ordering."""
+        queue = Queue()
+
+        # User 1 queued at 12:05, user 2 at 12:03 — user 2 would normally dequeue first
+        queue.enqueue(TaskSubmission(provider="bank_statements", user_id=1, timestamp='2025-10-20 12:05:00'))
+        queue.enqueue(TaskSubmission(provider="bank_statements", user_id=2, timestamp='2025-10-20 12:03:00'))
+
+        # Re-enqueue user 1 with 12:00 — earlier, replaces in-place; size unchanged
+        assert queue.enqueue(TaskSubmission(provider="bank_statements", user_id=1, timestamp='2025-10-20 12:00:00')) == 2
+
+        # User 1 now has the earliest timestamp and should dequeue first
+        assert queue.dequeue().user_id == 1
+        assert queue.dequeue().user_id == 2
+
+    def test_dedup_equal_timestamp_keeps_existing(self):
+        """Verify an exact duplicate (same timestamp) is dropped and size is unchanged."""
+        queue = Queue()
+
+        assert queue.enqueue(TaskSubmission(provider="bank_statements", user_id=1, timestamp='2025-10-20 12:00:00')) == 1
+        assert queue.enqueue(TaskSubmission(provider="bank_statements", user_id=1, timestamp='2025-10-20 12:00:00')) == 1
+
+    def test_dedup_different_users_same_provider_not_deduplicated(self):
+        """Verify same provider for different users are treated as distinct tasks."""
+        queue = Queue()
+
+        assert queue.enqueue(TaskSubmission(provider="bank_statements", user_id=1, timestamp='2025-10-20 12:00:00')) == 1
+        assert queue.enqueue(TaskSubmission(provider="bank_statements", user_id=2, timestamp='2025-10-20 12:00:00')) == 2
+
+    def test_dedup_dependency_already_in_queue(self):
+        """Verify dedup applies to auto-added dependencies when the dependency is already queued."""
+        queue = Queue()
+
+        # companies_house is already queued for user 1
+        assert queue.enqueue(TaskSubmission(provider="companies_house", user_id=1, timestamp='2025-10-20 12:00:00')) == 1
+
+        # credit_check depends on companies_house — dependency deduped, only credit_check added
+        assert queue.enqueue(TaskSubmission(provider="credit_check", user_id=1, timestamp='2025-10-20 12:05:00')) == 2
+
+        assert queue.dequeue().provider == "companies_house"
+        assert queue.dequeue().provider == "credit_check"
+
+    def test_dedup_does_not_inflate_rule_of_3_count(self):
+        """Verify duplicate enqueues do not count towards the Rule of 3 threshold."""
+        queue = Queue()
+
+        # User 2 with older timestamp
+        queue.enqueue(TaskSubmission(provider="bank_statements", user_id=2, timestamp='2025-10-20 11:00:00'))
+
+        # User 1: 2 unique tasks + 1 duplicate — must remain at 2 tasks, not trigger Rule of 3
+        queue.enqueue(TaskSubmission(provider="id_verification", user_id=1, timestamp='2025-10-20 12:00:00'))
+        queue.enqueue(TaskSubmission(provider="companies_house", user_id=1, timestamp='2025-10-20 12:00:00'))
+        queue.enqueue(TaskSubmission(provider="id_verification", user_id=1, timestamp='2025-10-20 12:05:00'))
+
+        # Rule of 3 must not fire for user 1; user 2's older timestamp wins
+        assert queue.dequeue().user_id == 2
+
+    def test_dedup_with_rule_of_3_still_promotes_unique_tasks(self):
+        """Verify Rule of 3 still fires correctly when 3 distinct tasks are enqueued with no duplicates."""
+        queue = Queue()
+
+        # User 2 with older timestamp — would normally come first
+        queue.enqueue(TaskSubmission(provider="bank_statements", user_id=2, timestamp='2025-10-20 11:00:00'))
+
+        # User 1: 3 genuinely distinct tasks — Rule of 3 fires
+        queue.enqueue(TaskSubmission(provider="id_verification", user_id=1, timestamp='2025-10-20 12:00:00'))
+        queue.enqueue(TaskSubmission(provider="companies_house", user_id=1, timestamp='2025-10-20 12:00:00'))
+        queue.enqueue(TaskSubmission(provider="bank_statements", user_id=1, timestamp='2025-10-20 12:00:00'))
+
+        # User 1's 3 tasks go first despite newer timestamps
+        for _ in range(3):
+            assert queue.dequeue().user_id == 1
+        assert queue.dequeue().user_id == 2
+
 
 
