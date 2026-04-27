@@ -173,9 +173,13 @@ class Queue:
 
         self._queue.sort(
             key=lambda i: (
+                # R5: Promoted bank_statements tasks sort by timestamp without being bound to Rule of 3 groups
+                not (i.provider == "bank_statements" and self._priority_for_task(i) != Priority.LOW),
                 self._priority_for_task(i),
                 self._earliest_group_timestamp_for_task(i),
-                i.provider == "bank_statements",
+                # R3: bank_statements at LOW priority are deprioritized;
+                # promoted bank_statements (at NORMAL/HIGH) are not deprioritized by this factor
+                i.provider == "bank_statements" and self._priority_for_task(i) == Priority.LOW,
                 self._timestamp_for_task(i),
             )
         )
@@ -841,4 +845,5 @@ class TestQueueTimeSensitiveBankStatements:
         assert queue.dequeue() == TaskDispatch(provider="companies_house", user_id=1)
         assert queue.dequeue() == TaskDispatch(provider="bank_statements", user_id=1)
         assert queue.dequeue() == TaskDispatch(provider="id_verification", user_id=5)
+
 
