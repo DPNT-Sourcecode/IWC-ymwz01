@@ -152,7 +152,7 @@ class Queue:
                 if task_count[task.user_id] >= 3:
                     metadata["group_earliest_timestamp"] = priority_timestamps[task.user_id]
                     metadata["priority"] = Priority.HIGH
-                elif task.provider == "bank_statements" and (datetime.now() - metadata["enqueue_time"]).total_seconds() >= 300:
+                elif task.provider == "bank_statements":
                     metadata["priority"] = Priority.LOW
                 else:
                     metadata["priority"] = Priority.NORMAL
@@ -160,17 +160,7 @@ class Queue:
                 metadata["group_earliest_timestamp"] = current_earliest
                 metadata["priority"] = priority_level
 
-        for task in user_tasks:
-            # R5: Promote aged bank_statements tasks (>= 5 min) for a specific user.
-            if (
-                task.provider == "bank_statements"
-                and metadata.get("priority")
-            ):
-                enqueue_time = metadata.get("enqueue_time")
-                if enqueue_time:
-                    age_seconds = (datetime.now() - enqueue_time).total_seconds()
-                    if age_seconds >= 300:  # 5 minutes = 300 seconds
-                        metadata["priority"] = Priority.HIGH
+        self._order_sensitive_bank_statements_promotion(user_tasks)
 
         self._queue.sort(
             key=lambda i: (
@@ -186,6 +176,17 @@ class Queue:
             provider=task.provider,
             user_id=task.user_id,
         )
+
+    def _order_sensitive_bank_statements_promotion(self, user_tasks) -> None:
+        """Promote bank_statements tasks that have been in the queue for 5+ minutes to HIGH priority."""
+        now = datetime.now()
+        for task in user_tasks:
+            if task.provider == "bank_statements":
+                enqueue_time = task.metadata.get("enqueue_time")
+                if enqueue_time and (now - enqueue_time).total_seconds() >= 300:
+                    task.metadata["priority"] = Priority.HIGH
+        # Additional logic would require the tracking of FIFO, so each task would get an order number on enqueue and we would sort by that as a tiebreaker after priority and timestamp.
+        
 
     @property
     def size(self) -> int:
@@ -842,5 +843,6 @@ class TestQueueTimeSensitiveBankStatements:
         assert queue.dequeue() == TaskDispatch(provider="companies_house", user_id=1)
         assert queue.dequeue() == TaskDispatch(provider="bank_statements", user_id=1)
         assert queue.dequeue() == TaskDispatch(provider="id_verification", user_id=5)
+
 
 
