@@ -134,7 +134,7 @@ class Queue:
         priority_timestamps = {}
         for user_id in user_ids:
             user_tasks = [t for t in self._queue if t.user_id == user_id]
-            earliest_timestamp = self._timestamp_for_task(sorted(user_tasks, key=lambda t: self._timestamp_for_task(t))[0])
+            earliest_timestamp = sorted(user_tasks, key=lambda t: t.timestamp)[0].timestamp
             priority_timestamps[user_id] = earliest_timestamp
             task_count[user_id] = len(user_tasks)
 
@@ -163,21 +163,19 @@ class Queue:
             # R5: Promote aged bank_statements tasks (>= 5 min) from LOW to HIGH
             if (
                 task.provider == "bank_statements"
-                and metadata.get("priority") == Priority.LOW
+                and metadata.get("priority") in [Priority.LOW, Priority.NORMAL]
             ):
                 enqueue_time = metadata.get("enqueue_time")
                 if enqueue_time:
                     age_seconds = (datetime.now() - enqueue_time).total_seconds()
                     if age_seconds >= 300:  # 5 minutes = 300 seconds
-                        metadata["priority"] = Priority.HIGH
+                        metadata["priority"] = Priority.NORMAL
 
         self._queue.sort(
             key=lambda i: (
                 self._priority_for_task(i),
                 self._earliest_group_timestamp_for_task(i),
-                # R3/R5: bank_statements at LOW priority are deprioritized;
-                # but promoted bank_statements (at NORMAL/HIGH) are not deprioritized
-                i.provider == "bank_statements" and self._priority_for_task(i) == Priority.LOW,
+                i.provider == "bank_statements",
                 self._timestamp_for_task(i),
             )
         )
@@ -843,6 +841,7 @@ class TestQueueTimeSensitiveBankStatements:
         assert queue.dequeue() == TaskDispatch(provider="companies_house", user_id=1)
         assert queue.dequeue() == TaskDispatch(provider="bank_statements", user_id=1)
         assert queue.dequeue() == TaskDispatch(provider="id_verification", user_id=5)
+
 
 
 
