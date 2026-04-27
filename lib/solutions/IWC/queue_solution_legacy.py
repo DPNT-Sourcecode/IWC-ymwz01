@@ -160,13 +160,12 @@ class Queue:
                 metadata["group_earliest_timestamp"] = current_earliest
                 metadata["priority"] = priority_level
 
-        # self._order_sensitive_bank_statements_promotion(user_tasks)
 
         self._queue.sort(
             key=lambda i: (
                 self._priority_for_task(i),
                 self._earliest_group_timestamp_for_task(i),
-                i.provider == "bank_statements" and i.timestamp >= 300 and Priority.LOW or Priority.NORMAL,
+                self._sensitive_bank_statements_promotion(i),
                 self._timestamp_for_task(i),
             )
         )
@@ -177,16 +176,17 @@ class Queue:
             user_id=task.user_id,
         )
 
-    # def _order_sensitive_bank_statements_promotion(self, user_tasks) -> None:
-    #     """Promote bank_statements tasks that have been in the queue for 5+ minutes to HIGH priority."""
-    #     now = datetime.now()
-    #     for task in user_tasks:
-    #         if task.provider == "bank_statements":
-    #             enqueue_time = task.metadata.get("enqueue_time")
-    #             if enqueue_time and (now - enqueue_time).total_seconds() >= 300:
-    #                 task.metadata["priority"] = Priority.HIGH
-    #     # Additional logic would require the tracking of FIFO, so each task would get an order number on enqueue.
-    #     # For each user we would require a tracking number for their tasks and determine the FIFO order to work through.
+    def _sensitive_bank_statements_promotion(self, task: TaskSubmission) -> None:
+        """Promote bank_statements tasks that have been in the queue for 5+ minutes to HIGH priority."""
+        now = datetime.now()
+        if task.provider == "bank_statements":
+            enqueue_time = task.metadata.get("enqueue_time")
+            if enqueue_time and (now - enqueue_time).total_seconds() >= 300:
+                task.metadata["priority"] = Priority.HIGH
+        # Additional logic would require the tracking of FIFO, so each task would get an order number on enqueue.
+        # For each user we would require a tracking number for their tasks and determine the FIFO order to work through.
+            return True
+        return False
 
 
     @property
@@ -844,6 +844,7 @@ class TestQueueTimeSensitiveBankStatements:
         assert queue.dequeue() == TaskDispatch(provider="companies_house", user_id=1)
         assert queue.dequeue() == TaskDispatch(provider="bank_statements", user_id=1)
         assert queue.dequeue() == TaskDispatch(provider="id_verification", user_id=5)
+
 
 
 
