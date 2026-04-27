@@ -609,7 +609,3 @@ class TestQueueDeduplication:
         for _ in range(3):
             assert queue.dequeue().user_id == 1
         assert queue.dequeue().user_id == 2
-
-
-
-
