@@ -408,12 +408,12 @@ class TestQueueIntegration:
         
         # User 2 with very old timestamp
         queue.enqueue(TaskSubmission(provider="bank_statements", user_id=2, timestamp='2025-01-01 00:00:00'))
-        queue.enqueue(TaskSubmission(provider="bank_statements", user_id=2, timestamp='2025-01-01 00:00:00'))
-        
+        queue.enqueue(TaskSubmission(provider="id_verification", user_id=2, timestamp='2025-01-01 00:00:00'))
+
         # User 1 with newer timestamp, but triggers Rule of 3
         queue.enqueue(TaskSubmission(provider="bank_statements", user_id=1, timestamp='2025-10-20 12:00:00'))
-        queue.enqueue(TaskSubmission(provider="bank_statements", user_id=1, timestamp='2025-10-20 12:00:00'))
-        queue.enqueue(TaskSubmission(provider="bank_statements", user_id=1, timestamp='2025-10-20 12:00:00'))
+        queue.enqueue(TaskSubmission(provider="id_verification", user_id=1, timestamp='2025-10-20 12:00:00'))
+        queue.enqueue(TaskSubmission(provider="companies_house", user_id=1, timestamp='2025-10-20 12:00:00'))
         
         # User 1 should be processed first despite newer timestamp (Rule of 3)
         for _ in range(3):
@@ -609,6 +609,7 @@ class TestQueueDeduplication:
         for _ in range(3):
             assert queue.dequeue().user_id == 1
         assert queue.dequeue().user_id == 2
+
 
 
 
