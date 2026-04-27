@@ -110,6 +110,7 @@ class Queue:
             metadata = task.metadata
             metadata.setdefault("priority", Priority.NORMAL)
             metadata.setdefault("group_earliest_timestamp", MAX_TIMESTAMP)
+            metadata.setdefault("enqueue_time", datetime.now())
 
             existing = next(
                 (t for t in self._queue if t.user_id == task.user_id and t.provider == task.provider),
@@ -151,16 +152,24 @@ class Queue:
                 if task_count[task.user_id] >= 3:
                     metadata["group_earliest_timestamp"] = priority_timestamps[task.user_id]
                     metadata["priority"] = Priority.HIGH
-                elif (
-                    task.provider == "bank_statements"
-                    and self._timestamp_for_task(task) <= MAX_TIMESTAMP - timedelta(minutes=5)
-                ):
+                elif task.provider == "bank_statements":
                     metadata["priority"] = Priority.LOW
                 else:
                     metadata["priority"] = Priority.NORMAL
             else:
                 metadata["group_earliest_timestamp"] = current_earliest
                 metadata["priority"] = priority_level
+            
+            # R5: Promote aged bank_statements tasks (>= 5 min) from LOW to NORMAL
+            if (
+                task.provider == "bank_statements"
+                and metadata.get("priority") == Priority.LOW
+            ):
+                enqueue_time = metadata.get("enqueue_time")
+                if enqueue_time:
+                    age_seconds = (datetime.now() - enqueue_time).total_seconds()
+                    if age_seconds >= 300:  # 5 minutes = 300 seconds
+                        metadata["priority"] = Priority.NORMAL
 
         self._queue.sort(
             key=lambda i: (
@@ -832,3 +841,4 @@ class TestQueueTimeSensitiveBankStatements:
         assert queue.dequeue() == TaskDispatch(provider="companies_house", user_id=1)
         assert queue.dequeue() == TaskDispatch(provider="bank_statements", user_id=1)
         assert queue.dequeue() == TaskDispatch(provider="id_verification", user_id=5)
+
