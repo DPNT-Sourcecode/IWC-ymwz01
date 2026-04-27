@@ -245,9 +245,6 @@ async def queue_worker():
 
 ### Test code for current behaviours using pytest
 
-import pytest
-
-
 class TestQueueRuleOf3:
     """Tests for the Rule of 3: When a customer has 3+ tasks, all their tasks move to front."""
 
@@ -462,3 +459,4 @@ class TestQueueIntegration:
         # User 2 (older timestamp) should come out first
         assert queue.dequeue().user_id == 2
         assert queue.dequeue().user_id == 1
+
