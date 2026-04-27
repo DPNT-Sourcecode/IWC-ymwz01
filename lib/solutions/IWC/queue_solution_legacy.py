@@ -181,11 +181,11 @@ class Queue:
 
     @property
     def age(self) -> int:
-        """
-        Return the age of the queue in seconds, defined as the difference between
-        between the oldest task in the queue and the newest one. If the queue is empty, return 0.
-        """
-        return self._queue[-1].timestamp - self._queue[0].timestamp if self.size > 0 else 0
+        """Return the time gap in seconds between the oldest and newest task timestamps, or 0 if the queue is empty."""
+        if not self._queue:
+            return 0
+        timestamps = [self._timestamp_for_task(t) for t in self._queue]
+        return int((max(timestamps) - min(timestamps)).total_seconds())
 
     def purge(self) -> bool:
         """Permanently clear all tasks from the queue."""
@@ -726,3 +726,4 @@ class TestQueueBankStatementsDeprioritization:
         # All 3 user 1 tasks (including bank_statements) must come before user 2
         results = [queue.dequeue().user_id for _ in range(4)]
         assert results == [1, 1, 1, 2]
+
