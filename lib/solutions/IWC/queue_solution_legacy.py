@@ -80,7 +80,7 @@ class Queue:
         return tasks
 
     @staticmethod
-    def _priority_for_task(task) -> Priority:
+    def _priority_for_task(task: TaskSubmission) -> int:
         metadata = task.metadata
         raw_priority = metadata.get("priority", Priority.NORMAL)
         try:
@@ -89,12 +89,12 @@ class Queue:
             return Priority.NORMAL
 
     @staticmethod
-    def _earliest_group_timestamp_for_task(task):
+    def _earliest_group_timestamp_for_task(task: TaskSubmission) -> datetime:
         metadata = task.metadata
         return metadata.get("group_earliest_timestamp", MAX_TIMESTAMP)
 
     @staticmethod
-    def _timestamp_for_task(task):
+    def _timestamp_for_task(task: TaskSubmission) -> datetime:
         timestamp = task.timestamp
         if isinstance(timestamp, datetime):
             return timestamp.replace(tzinfo=None)
@@ -103,6 +103,7 @@ class Queue:
         return timestamp
 
     def enqueue(self, item: TaskSubmission) -> int:
+        """Enqueue a task along with its dependencies, applying deduplication and updating timestamps as needed."""
         tasks = [*self._collect_dependencies(item), item]
 
         for task in tasks:
@@ -122,7 +123,8 @@ class Queue:
 
         return self.size
 
-    def dequeue(self):
+    def dequeue(self) -> TaskDispatch :
+        """Dequeue the next task based on the specified ordering rules."""
         if self.size == 0:
             return None
 
@@ -173,14 +175,17 @@ class Queue:
         )
 
     @property
-    def size(self):
+    def size(self) -> int:
+        """Return the current size of the queue."""
         return len(self._queue)
 
     @property
-    def age(self):
+    def age(self) -> int:
+        """Return the age of the queue in seconds. For this implementation, we return 0 as age tracking is not implemented."""
         return 0
 
-    def purge(self):
+    def purge(self) -> bool:
+        """Permanently clear all tasks from the queue."""
         self._queue.clear()
         return True
 
@@ -704,5 +709,6 @@ class TestQueueBankStatementsDeprioritization:
         # All 3 user 1 tasks (including bank_statements) must come before user 2
         results = [queue.dequeue().user_id for _ in range(4)]
         assert results == [1, 1, 1, 2]
+
 
 
