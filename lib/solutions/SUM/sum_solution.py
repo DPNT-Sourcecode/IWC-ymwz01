@@ -19,5 +19,3 @@ def test_sum_solution(x, y, expected):
     """Test cases for the SumSolution."""
     solution = SumSolution()
     assert solution.compute(x, y) == expected
-
-
