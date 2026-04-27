@@ -167,7 +167,7 @@ class Queue:
             key=lambda i: (
                 self._priority_for_task(i),
                 self._earliest_group_timestamp_for_task(i),
-                self._sensitive_bank_statements_promotion(i),
+                i.provider == "bank_statements",
                 self._timestamp_for_task(i),
             )
         )
@@ -178,17 +178,17 @@ class Queue:
             user_id=task.user_id,
         )
 
-    def _sensitive_bank_statements_promotion(self, task: TaskSubmission) -> None:
-        """Promote bank_statements tasks that have been in the queue for 5+ minutes to HIGH priority."""
-        now = datetime.now()
-        if task.provider == "bank_statements":
-            enqueue_time = task.metadata.get("enqueue_time")
-            if enqueue_time and (now - enqueue_time).total_seconds() >= 300:
-                task.metadata["priority"] = Priority.HIGH
-        # Additional logic would require the tracking of FIFO, so each task would get an order number on enqueue.
-        # For each user we would require a tracking number for their tasks and determine the FIFO order to work through.
-            return True
-        return False
+    # def _sensitive_bank_statements_promotion(self, task: TaskSubmission) -> None:
+    #     """Promote bank_statements tasks that have been in the queue for 5+ minutes to HIGH priority."""
+    #     now = datetime.now()
+    #     if task.provider == "bank_statements":
+    #         enqueue_time = task.metadata.get("enqueue_time")
+    #         if enqueue_time and (now - enqueue_time).total_seconds() >= 300:
+    #             task.metadata["priority"] = Priority.HIGH
+    #     # Additional logic would require the tracking of FIFO, so each task would get an order number on enqueue.
+    #     # For each user we would require a tracking number for their tasks and determine the FIFO order to work through.
+    #         return True
+    #     return False
 
 
     @property
@@ -846,6 +846,7 @@ class TestQueueTimeSensitiveBankStatements:
         assert queue.dequeue() == TaskDispatch(provider="companies_house", user_id=1)
         assert queue.dequeue() == TaskDispatch(provider="bank_statements", user_id=1)
         assert queue.dequeue() == TaskDispatch(provider="id_verification", user_id=5)
+
 
 
 
