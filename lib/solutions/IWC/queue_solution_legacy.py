@@ -181,8 +181,11 @@ class Queue:
 
     @property
     def age(self) -> int:
-        """Return the age of the queue in seconds. For this implementation, we return 0 as age tracking is not implemented."""
-        return 0
+        """
+        Return the age of the queue in seconds, defined as the difference between
+        between the oldest task in the queue and the newest one. If the queue is empty, return 0.
+        """
+        return self._queue[-1].timestamp - self._queue[0].timestamp if self.size > 0 else 0
 
     def purge(self) -> bool:
         """Permanently clear all tasks from the queue."""
@@ -491,12 +494,20 @@ class TestQueueIntegration:
         assert queue.dequeue().user_id == 2
         assert queue.dequeue().user_id == 1
 
-    def test_age_returns_zero(self):
+    def test_age_returns_zero_for_empty_queue(self):
         """Verify age() always returns 0 as documented."""
         queue = Queue()
         assert queue.age == 0
         queue.enqueue(TaskSubmission(provider="bank_statements", user_id=1, timestamp='2025-10-20 12:00:00'))
         assert queue.age == 0
+
+    def test_age_returns_difference_between_oldest_and_newest_timestamps(self):
+        """Verify age() returns the difference between the oldest and newest timestamps."""
+        queue = Queue()
+        queue.enqueue(TaskSubmission(provider="bank_statements", user_id=1, timestamp='2025-10-20 12:00:00'))
+        queue.enqueue(TaskSubmission(provider="id_verification", user_id=2, timestamp='2025-10-20 12:05:00'))
+        # Age should be 5 minutes (300 seconds)
+        assert queue.age == 300
 
 
 class TestQueueRuleOf3Boundaries:
@@ -709,6 +720,7 @@ class TestQueueBankStatementsDeprioritization:
         # All 3 user 1 tasks (including bank_statements) must come before user 2
         results = [queue.dequeue().user_id for _ in range(4)]
         assert results == [1, 1, 1, 2]
+
 
 
 
